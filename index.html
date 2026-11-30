@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conversor Bens Imobilizado</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1d2330;--mut:#667085;--bd:#dfe3ea;--ac:#1f6feb;--ok:#117a45;--er:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1b2030;--tx:#e8ebf2;--mut:#98a2b3;--bd:#2c3347;--ac:#5b9bff;--ok:#4cc38a;--er:#ff7b72}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:18px;margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 12px;display:flex;gap:8px;align-items:center}
+.n{background:var(--ac);color:#fff;border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:12px}
+#drop{border:2px dashed var(--bd);border-radius:10px;padding:28px;text-align:center;cursor:pointer;color:var(--mut)}
+#drop.over{border-color:var(--ac);color:var(--ac)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;white-space:nowrap}
+th{color:var(--mut);font-weight:600;position:sticky;top:0;background:var(--card)}
+.map input{width:130px;padding:4px 6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx)}
+.scroll{max-height:420px;overflow:auto;border:1px solid var(--bd);border-radius:8px}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.sec{background:transparent;color:var(--ac);border:1px solid var(--ac)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.stat{color:var(--mut)} .stat b{color:var(--tx)}
+.ok{color:var(--ok)} .er{color:var(--er)}
+input[type=search],input[type=text]#base{padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);min-width:240px}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Conversor – Relatório de Bens Imobilizado</h1>
+<p class="sub">Transforma o .xls do relatório em uma planilha .xlsx no padrão definido, já com a tabela <b>DadosInventario</b> e com o nome da base. Tudo roda no seu navegador; o arquivo não é enviado a lugar nenhum.</p>
+
+<section class="card">
+  <h2><span class="n">1</span>Nome da base <small>(vira o nome do arquivo e deve ser o mesmo cadastrado no app)</small></h2>
+  <div class="row">
+    <input id="base" type="text" placeholder="Ex.: Inventário_Jun2027" autocomplete="off">
+    <span id="basemsg" class="stat"></span>
+  </div>
+  <p><small>O arquivo baixado será <b id="prev">NomeDaBase.xlsx</b>. Não digite “.xlsx”. Evite espaços e os caracteres \ / : * ? " &lt; &gt; |. O último nome usado fica salvo neste navegador.</small></p>
+</section>
+
+<section class="card">
+  <h2><span class="n">2</span>Selecione o arquivo</h2>
+  <div id="drop">Arraste o <b>Relatório de Bens Imobilizado.xls</b> aqui ou clique para escolher</div>
+  <input id="file" type="file" accept=".xls,.xlsx" hidden>
+  <p id="msg" class="stat"></p>
+</section>
+
+<section class="card">
+  <h2><span class="n">3</span>De-para das colunas <small>(letras do Excel; já preenchido conforme definido)</small></h2>
+  <div class="scroll map" style="max-height:none"><table>
+    <thead><tr><th>Campo</th><th>Colunas de origem</th><th>Regra</th></tr></thead>
+    <tbody id="mapbody"></tbody>
+  </table></div>
+  <p><small>Para colunas mescladas, o valor fica na primeira coluna da mescla; o conversor usa o primeiro valor preenchido entre as colunas listadas.</small></p>
+</section>
+
+<section class="card">
+  <h2><span class="n">4</span>Prévia e download</h2>
+  <div class="row" style="margin-bottom:12px">
+    <button id="conv" disabled>Converter</button>
+    <button id="dl" class="sec" disabled>Baixar .xlsx</button>
+    <input id="q" type="search" placeholder="Filtrar prévia…" disabled>
+    <span id="stat" class="stat"></span>
+  </div>
+  <div class="scroll"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+</section>
+</main>
+
+<script>
+const TABELA='DadosInventario';
+const FIELDS=[
+ {k:'CodItem',c:'A,B,C',r:'Remove "-", espaços e "/"  (22-3341 / 000737 → 223341000737)'},
+ {k:'Nome',c:'D,E,F',r:'Texto'},
+ {k:'Fornecedor',c:'G,H,I,J',r:'Texto'},
+ {k:'Localidade',c:'K',r:'Texto'},
+ {k:'Conta',c:'L,M',r:'Texto'},
+ {k:'Doc',c:'N,O',r:'Texto'},
+ {k:'Dependencia',c:'P,Q,R,S',r:'Texto'},
+ {k:'DtAquisicao',c:'T,U',r:'Data dd/mm/aaaa'},
+ {k:'Status',c:'AF,AG',r:'Texto'}
+];
+const $=id=>document.getElementById(id);
+let ws=null, out=[];
+
+$('mapbody').innerHTML=FIELDS.map(f=>`<tr><td><b>${f.k}</b></td><td><input data-k="${f.k}" value="${f.c}"></td><td>${f.r}</td></tr>`).join('');
+
+// ---- nome da base ----
+const nomeBase=()=>$('base').value.trim().replace(/\.xlsx$/i,'');
+const nomeInvalido=n=>!n?'Informe o nome da base.':/[\\/:*?"<>|]/.test(n)?'Há caracteres não permitidos no nome.':/\s/.test(n)?'Evite espaços: use _ (ex.: Inventário_Jun2027).':'';
+function validaBase(){
+  const n=nomeBase(),e=nomeInvalido(n);
+  $('prev').textContent=(n||'NomeDaBase')+'.xlsx';
+  $('basemsg').innerHTML=e?`<span class="er">${e}</span>`:'<span class="ok">✔ nome válido</span>';
+  try{localStorage.setItem('baseInventario',$('base').value)}catch(_){}
+  $('dl').disabled=!out.length||!!e;
+  return !e;
+}
+try{$('base').value=localStorage.getItem('baseInventario')||''}catch(_){}
+// O app pode abrir esta página com ?base=Inventário_Jun2027 para já vir preenchido
+{const q=new URLSearchParams(location.search).get('base');if(q)$('base').value=q;}
+$('base').oninput=validaBase;
+
+const validDate=s=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);if(!m)return false;const d=new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));return d.getUTCDate()==+m[1]&&d.getUTCMonth()==+m[2]-1};
+const colIdx=l=>{let n=0;for(const ch of l.trim().toUpperCase())n=n*26+ch.charCodeAt(0)-64;return n-1};
+const getMap=()=>Object.fromEntries([...document.querySelectorAll('.map input')].map(i=>[i.dataset.k,i.value.split(',').filter(x=>x.trim()).map(colIdx)]));
+
+function load(file){
+  $('msg').textContent='Lendo '+file.name+'…';
+  const rd=new FileReader();
+  rd.onload=e=>{
+    try{
+      const wb=XLSX.read(e.target.result,{type:'array',cellDates:false});
+      ws=wb.Sheets[wb.SheetNames[0]];
+      $('msg').innerHTML='<span class="ok">✔ '+file.name+'</span> carregado ('+ws['!ref']+'). Clique em Converter.';
+      $('conv').disabled=false;
+      convert();
+    }catch(err){$('msg').innerHTML='<span class="er">Erro ao ler: '+err.message+'</span>'}
+  };
+  rd.readAsArrayBuffer(file);
+}
+
+function convert(){
+  if(!ws)return;
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,cellDates:true,defval:'',blankrows:false});
+  const m=getMap();
+  const p2=n=>String(n).padStart(2,'0');
+  const txt=v=>v instanceof Date?`${p2(v.getDate())}/${p2(v.getMonth()+1)}/${v.getFullYear()}`:String(v).trim().replace(/\s+/g,' ');
+  const pick=(row,cols)=>{for(const c of cols){const v=row[c];if(v!==undefined&&String(v).trim()!=='')return txt(v)}return ''};
+  const isItem=row=>/^\d{2}-\d{4}\s*\/\s*\d+/.test(pick(row,m.CodItem));
+  out=[];
+  for(const row of rows){
+    if(!isItem(row))continue;
+    const o={};
+    for(const f of FIELDS)o[f.k]=pick(row,m[f.k]);
+    o.CodItem=o.CodItem.replace(/[-\s\/]/g,'');
+    out.push(o);
+  }
+  render();
+}
+
+function render(){
+  const heads=FIELDS.map(f=>f.k);
+  $('th').innerHTML='<tr>'+heads.map(h=>`<th>${h}</th>`).join('')+'</tr>';
+  const q=$('q').value.toLowerCase();
+  const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const f=q?out.filter(o=>heads.some(h=>o[h].toLowerCase().includes(q))):out;
+  $('tb').innerHTML=f.slice(0,500).map(o=>'<tr>'+heads.map(h=>`<td>${esc(o[h])}</td>`).join('')+'</tr>').join('');
+  const ativos=out.filter(o=>o.Status==='Ativo').length;
+  const badCod=out.filter(o=>!/^\d{12}$/.test(o.CodItem)).length;
+  const badDt=out.filter(o=>!validDate(o.DtAquisicao)).length;
+  $('stat').innerHTML=`<b>${out.length}</b> itens convertidos · ${ativos} ativos · `+
+    (badCod?`<span class="er">${badCod} CodItem fora de 12 dígitos</span>`:`<span class="ok">CodItem 12 dígitos ✔</span>`)+' · '+
+    (badDt?`<span class="er">${badDt} datas fora de dd/mm/aaaa</span>`:`<span class="ok">datas dd/mm/aaaa ✔</span>`)+
+    (f.length>500?` · prévia mostra 500 de ${f.length}`:'');
+  $('q').disabled=!out.length;
+  validaBase();
+}
+
+// Monta o .xlsx com a tabela DadosInventario (ExcelJS) e baixa como <NomeBase>.xlsx
+async function montarXlsx(){
+  const heads=FIELDS.map(f=>f.k);
+  const wb=new ExcelJS.Workbook();
+  const w=wb.addWorksheet('Bens');
+  const linhas=out.map(o=>heads.map(h=>{
+    if(h==='CodItem')return /^\d{12}$/.test(o.CodItem)?Number(o.CodItem):o.CodItem;             // número de 12 dígitos
+    if(h==='DtAquisicao'&&validDate(o.DtAquisicao)){const [d,mo,y]=o.DtAquisicao.split('/').map(Number);return new Date(Date.UTC(y,mo-1,d))}
+    return o[h];
+  }));
+  w.addTable({
+    name:TABELA, ref:'A1', headerRow:true, totalsRow:false,
+    style:{theme:'TableStyleMedium2',showRowStripes:true},
+    columns:heads.map(h=>({name:h,filterButton:true})),
+    rows:linhas
+  });
+  const largura=[16,60,40,14,8,14,26,13,12];
+  heads.forEach((h,i)=>{const c=w.getColumn(i+1);c.width=largura[i];
+    if(h==='CodItem')c.numFmt='0';
+    if(h==='DtAquisicao')c.numFmt='dd/mm/yyyy';});
+  return wb.xlsx.writeBuffer();
+}
+async function download(){
+  if(!validaBase())return;
+  const buf=await montarXlsx();
+  const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=nomeBase()+'.xlsx';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+
+const drop=$('drop'),inp=$('file');
+drop.onclick=()=>inp.click();
+inp.onchange=()=>inp.files[0]&&load(inp.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
+$('conv').onclick=convert; $('dl').onclick=download; $('q').oninput=render;
+document.querySelectorAll('.map input').forEach(i=>i.onchange=convert);
+validaBase();
+</script>
+</body>
+</html>
