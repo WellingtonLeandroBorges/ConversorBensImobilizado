@@ -68,10 +68,14 @@ small{color:var(--mut)}
   <h2><span class="n">4</span>Prévia e download</h2>
   <div class="row" style="margin-bottom:12px">
     <button id="conv" disabled>Converter</button>
+    <button id="sv" disabled>Salvar na pasta do OneDrive</button>
     <button id="dl" class="sec" disabled>Baixar .xlsx</button>
+    <button id="chg" class="sec" title="Escolher outra pasta">Trocar pasta</button>
     <input id="q" type="search" placeholder="Filtrar prévia…" disabled>
     <span id="stat" class="stat"></span>
   </div>
+  <p id="svmsg" class="stat"></p>
+  <p><small>“Salvar na pasta do OneDrive” grava o arquivo direto na pasta sincronizada do seu computador (escolha uma vez a pasta <b>OneDrive\CCB\App - CCB\Patrimonio</b>; o navegador lembra). Funciona no Chrome e no Edge para computador. Depois que o OneDrive terminar de sincronizar, toque em <b>Importar carga</b> no app.</small></p>
   <div class="scroll"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 </section>
 </main>
@@ -103,6 +107,9 @@ function validaBase(){
   $('basemsg').innerHTML=e?`<span class="er">${e}</span>`:'<span class="ok">✔ nome válido</span>';
   try{localStorage.setItem('baseInventario',$('base').value)}catch(_){}
   $('dl').disabled=!out.length||!!e;
+  $('sv').disabled=!out.length||!!e||!window.showDirectoryPicker;
+  $('chg').style.display=window.showDirectoryPicker?'':'none';
+  if(!window.showDirectoryPicker)$('sv').title='Este navegador não permite salvar direto em pasta. Use Chrome ou Edge no computador, ou "Baixar .xlsx".';
   return !e;
 }
 try{$('base').value=localStorage.getItem('baseInventario')||''}catch(_){}
@@ -198,6 +205,39 @@ async function download(){
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 
+// ---- salvar direto na pasta sincronizada do OneDrive (File System Access API) ----
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('conversorInventario',1);r.onupgradeneeded=()=>r.result.createObjectStore('pastas');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const idbGet=async k=>{const d=await idb();return new Promise((res,rej)=>{const q=d.transaction('pastas').objectStore('pastas').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
+const idbSet=async(k,v)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('pastas','readwrite');t.objectStore('pastas').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})};
+async function pegaPasta(trocar){
+  let h=trocar?null:await idbGet('dir').catch(()=>null);
+  if(h){
+    let p=await h.queryPermission({mode:'readwrite'});
+    if(p!=='granted')p=await h.requestPermission({mode:'readwrite'});
+    if(p!=='granted')h=null;
+  }
+  if(!h){h=await window.showDirectoryPicker({id:'inventario',mode:'readwrite'});await idbSet('dir',h).catch(()=>{});}
+  return h;
+}
+async function salvarNaPasta(trocar){
+  if(!validaBase())return;
+  const msg=$('svmsg');
+  try{
+    const dir=await pegaPasta(trocar);
+    const nome=nomeBase()+'.xlsx';
+    let existe=true;try{await dir.getFileHandle(nome)}catch(_){existe=false}
+    if(existe&&!confirm('Já existe '+nome+' em "'+dir.name+'". Substituir?'))return;
+    msg.textContent='Gerando o arquivo…';
+    const buf=await montarXlsx();
+    const fh=await dir.getFileHandle(nome,{create:true});
+    const w=await fh.createWritable();await w.write(buf);await w.close();
+    msg.innerHTML='<span class="ok">✔ '+nome+' salvo em "'+dir.name+'".</span> Espere o OneDrive sincronizar e, no app, toque em Importar carga.'+
+      (dir.name!=='Patrimonio'?' <span class="er">Atenção: a pasta escolhida não se chama Patrimonio.</span>':'');
+  }catch(e){
+    msg.innerHTML=e.name==='AbortError'?'':'<span class="er">Não consegui salvar na pasta: '+e.message+'. Use “Baixar .xlsx”.</span>';
+  }
+}
+
 const drop=$('drop'),inp=$('file');
 drop.onclick=()=>inp.click();
 inp.onchange=()=>inp.files[0]&&load(inp.files[0]);
@@ -205,6 +245,7 @@ drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
 drop.ondragleave=()=>drop.classList.remove('over');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
 $('conv').onclick=convert; $('dl').onclick=download; $('q').oninput=render;
+$('sv').onclick=()=>salvarNaPasta(false); $('chg').onclick=()=>salvarNaPasta(true);
 document.querySelectorAll('.map input').forEach(i=>i.onchange=convert);
 validaBase();
 </script>
